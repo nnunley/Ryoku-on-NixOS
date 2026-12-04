@@ -463,6 +463,7 @@ func (f finding) saved() findings.Finding {
 
 func nixIrrelevantReconcilerNames() map[string]bool {
 	return map[string]bool{
+		i18n.T("user service activation"):    true,
 		i18n.T("limine boot menu layout"):    true,
 		i18n.T("limine boot entry"):          true,
 		i18n.T("alongside boot entry"):       true,

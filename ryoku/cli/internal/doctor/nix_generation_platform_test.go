@@ -28,3 +28,40 @@ func TestNixPlatformReconcilersPreserveGenerationAndSkipArchMutations(t *testing
 		t.Fatal("backend unexpectedly disabled")
 	}
 }
+
+// The NixOS module materializes the Ryoku user units into /etc/systemd/user, so
+// there is no activation manifest to reconcile against and upstream's check has
+// nothing to do here. The suppression has to be scoped to the Nix backend: on
+// any other host the check is the one that reports a real incomplete install.
+func TestNixPlatformReconcilersSkipServiceActivationOnlyOnNix(t *testing.T) {
+	name := i18n.T("user service activation")
+
+	present := func() bool {
+		for _, r := range platformReconcilers() {
+			if r.name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("nix backend hides it", func(t *testing.T) {
+		t.Setenv("RYOKU_UPDATE_BACKEND", "nix")
+		if !sys.NixBackend() {
+			t.Fatal("backend unexpectedly disabled")
+		}
+		if present() {
+			t.Fatalf("NixOS must skip %q", name)
+		}
+	})
+
+	t.Run("other backends keep it", func(t *testing.T) {
+		t.Setenv("RYOKU_UPDATE_BACKEND", "")
+		if sys.NixBackend() {
+			t.Skip("host detects as a Nix backend regardless of the override")
+		}
+		if !present() {
+			t.Fatalf("%q must still run where a manifest is installed", name)
+		}
+	})
+}

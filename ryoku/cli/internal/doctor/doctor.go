@@ -501,6 +501,7 @@ func nixIrrelevantReconcilerNames() map[string]bool {
 		i18n.T("ryoport"):                     true,
 		i18n.T("RyoManager window rendering"): true,
 
+		i18n.T("user service activation"):    true,
 		i18n.T("limine boot menu layout"):    true,
 		i18n.T("limine boot entry"):          true,
 		i18n.T("alongside boot entry"):       true,

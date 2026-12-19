@@ -1524,6 +1524,9 @@ EOF
             touch "$out"
           '';
 
+        # VM: the session listens on the Ryotunes socket from a profile install.
+        ryotunes-profile-socket = import ./nix/tests/ryotunes-profile-socket.nix { inherit pkgs; };
+
         ryoku-nix-update-track-build-rollback = pkgs.runCommand
           "ryoku-nix-update-track-build-rollback-check"
           { nativeBuildInputs = with pkgs; [ bash coreutils gnugrep gnused jq python3 util-linux ]; }

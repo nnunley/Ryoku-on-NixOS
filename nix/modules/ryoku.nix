@@ -2241,6 +2241,12 @@ in
       };
     };
 
+    # The delivered Ryotunes ships ryotunesd.socket in the user's profile.
+    # Want it from sockets.target by name, so the session listens on the
+    # daemon socket wherever the profile provides the unit.
+    systemd.user.targets.sockets.wants =
+      lib.mkIf cfg.hyperionPackages.enable [ "ryotunesd.socket" ];
+
     systemd.user.services.ryoku-materialize-retry = {
       description = "Retry a failed Ryoku materialization";
       unitConfig = {

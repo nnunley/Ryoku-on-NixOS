@@ -75,6 +75,10 @@ func Reconcile(checkOnly bool) Drift {
 	case wantPAM && st.PamDuplicates:
 		d.Warnings = append(d.Warnings, i18n.T("the SDDM PAM stack carries duplicate pam_gnome_keyring lines"))
 		d.Remedy = fmt.Sprintf("sudo ryoku keyring apply-pam %s", st.Mode)
+	case !wantPAM && sys.NixBackend():
+		// The NixOS module owns the PAM stack and keeps pam_gnome_keyring in
+		// it for every mode; apply-pam cannot edit the generated file, and
+		// under autologin its auth line never runs.
 	case !wantPAM && st.PamPresent:
 		d.Warnings = append(d.Warnings, fmt.Sprintf(i18n.T("the SDDM PAM stack still carries pam_gnome_keyring but mode is %s"), st.Mode))
 		d.Remedy = fmt.Sprintf("sudo ryoku keyring apply-pam %s", st.Mode)

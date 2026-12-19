@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -312,9 +313,17 @@ func staleUserRyotunes(bin string) string {
 	return ""
 }
 
+// ryotunesSocketEnabled reports whether the session starts the Ryotunes socket.
+// The NixOS module wants it from sockets.target by name, because the unit ships
+// in the user's profile; systemctl is-enabled calls that disabled, so read the
+// socket's WantedBy.
 func ryotunesSocketEnabled() bool {
-	out, _ := exec.Command("systemctl", "--user", "is-enabled", ryotunesSocketUnit).Output()
-	return strings.TrimSpace(string(out)) == "enabled"
+	out, _ := exec.Command("systemctl", "--user", "show", "--property=WantedBy", "--value", ryotunesSocketUnit).Output()
+	return socketWantedBySockets(string(out))
+}
+
+func socketWantedBySockets(wantedBy string) bool {
+	return slices.Contains(strings.Fields(wantedBy), "sockets.target")
 }
 
 func reconcileRyotunesNixOS(

@@ -152,6 +152,19 @@ target_track_ref_for_install() {
   fi
 }
 
+# Sessions that exist only in the full Hyperion package set. Choosing one at
+# install time pins that set on in the generated module, tagged so
+# ryoku-nix-track-edit.py recognises the line.
+hyperion_only_compositors=(umbriel)
+
+compositor_needs_hyperion() {
+  local name
+  for name in "${hyperion_only_compositors[@]}"; do
+    [ "$name" = "$1" ] && return 0
+  done
+  return 1
+}
+
 valid_hostname() {
   [[ "$1" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]
 }
@@ -569,7 +582,7 @@ render_iso_target() {
   mkdir -p "$outdir"
   cp -a "$iso_config_templates/." "$outdir/"
   chmod -R u+w "$outdir"
-  if [ "$compositor" = umbriel ]; then
+  if compositor_needs_hyperion "$compositor"; then
     sed -i '/^    enable = true;$/a\    hyperionPackages.enable = true; # ryoku-v2-switcher' "$outdir/ryoku.nix"
   fi
 
@@ -1934,7 +1947,7 @@ cat > "$work_module" <<EOF
   programs.ryoku = {
 enable = true;
 defaultCompositor = "$compositor";
-$(if [[ "$compositor" == umbriel ]]; then echo 'hyperionPackages.enable = true; # ryoku-v2-switcher'; fi)
+$(if compositor_needs_hyperion "$compositor"; then echo 'hyperionPackages.enable = true; # ryoku-v2-switcher'; fi)
 browser = "$browser";
 shell = "$shell_choice";
 optionalApps = [

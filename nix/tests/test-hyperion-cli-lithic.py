@@ -92,6 +92,9 @@ esac
     assert report["installedVersion"] == "2.0.0" and report["backend"] == "nix"
     assert piped(["version"], env).strip() == expected_version
     assert "Usage:" in piped(["help"], env)
+    # Doctor runs from the NixOS CLI, whose check list skips the Arch-only
+    # checks; --only exists only in that CLI's doctor.
+    assert "--only <check>" in piped(["doctor", "--help"], env)
     rc, output = terminal(["status"], env)
     assert rc == 0 and "\x1b[38;2;18;52;86m" in output, output
     assert "You're up to date" in output and "config base:" not in output

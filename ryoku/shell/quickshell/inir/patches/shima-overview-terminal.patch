@@ -3,7 +3,7 @@
 @@ -25,0 +26,5 @@
 +
 +    Loader {
-+        active: Config.ready && CompositorService.isNiri
++        active: Config.ready
 +        source: "ShimaOverviewBackdrop.qml"
 +    }
 --- a/modules/common/Config.qml
@@ -56,11 +56,12 @@
 +  enable_terminal=$(config_bool '.appearance.wallpaperTheming.enableTerminal' false)
 --- /dev/null
 +++ b/ShimaOverviewBackdrop.qml
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,69 @@
 +pragma ComponentBehavior: Bound
 +
 +import QtQuick
 +import Quickshell
++import Quickshell.Io
 +import Quickshell.Wayland
 +import qs.services
 +
@@ -68,6 +69,25 @@
 +    id: root
 +    width: 0
 +    height: 0
++
++    // Whether the overview draws a backdrop layer is the compositor's
++    // capability, read from the window-manager seam.
++    property bool backdropSupported: false
++
++    Process {
++        running: true
++        command: ["ryoku", "wm", "caps"]
++        stdout: StdioCollector {
++            onStreamFinished: {
++                try {
++                    const caps = JSON.parse(this.text || "{}")
++                    root.backdropSupported = (caps.supports ?? []).includes("overviewBackdrop")
++                } catch (e) {
++                    root.backdropSupported = false
++                }
++            }
++        }
++    }
 +
 +    Variants {
 +        model: Quickshell.screens
@@ -80,7 +100,7 @@
 +                Wallpapers.currentMainWallpaperPath(backdrop.modelData?.name ?? ""))
 +
 +            screen: backdrop.modelData
-+            visible: CompositorService.isNiri && backdrop.imageUrl.length > 0
++            visible: root.backdropSupported && backdrop.imageUrl.length > 0
 +            color: "transparent"
 +            exclusionMode: ExclusionMode.Ignore
 +            WlrLayershell.layer: WlrLayer.Background

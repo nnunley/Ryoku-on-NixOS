@@ -40,5 +40,7 @@ import (root + "/nix/packages") {
     ryotunesSrc
     ;
   skwdPaper = inputs.skwdWall.packages.${system}.skwd-paper;
-  ryoportPackage = inputs.ryoport.packages.${system}.default;
+  ryoportPackage = inputs.ryoport.packages.${system}.default.overrideAttrs (_: {
+    buildInputs = import ./ryoport-build-inputs.nix pkgs;
+  });
 }

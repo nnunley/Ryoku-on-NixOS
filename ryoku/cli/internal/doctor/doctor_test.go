@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"ryoku-cli/internal/host"
 	"ryoku-cli/internal/sys"
+	"slices"
 	"strings"
 	"testing"
 
@@ -623,6 +624,32 @@ func TestStripCursorMaterial(t *testing.T) {
 	}
 	if _, changed, err := stripCursorMaterial([]byte(`{"desktop":{"cursor":{"size":18}}}`)); changed || err != nil {
 		t.Fatalf("a clean store must not rewrite: changed=%v err=%v", changed, err)
+	}
+}
+
+func TestCursorSearchDirsFollowsXcursorPath(t *testing.T) {
+	profile := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(profile, "Profile-Theme", "cursors"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XCURSOR_PATH", "/nonexistent/icons:"+profile+"::"+profile)
+
+	dirs := cursorSearchDirs()
+	if dirs[0] != "/nonexistent/icons" || dirs[1] != profile {
+		t.Fatalf("XCURSOR_PATH entries should come first, in order: %v", dirs)
+	}
+	seen := map[string]int{}
+	for _, d := range dirs {
+		seen[d]++
+	}
+	if seen[profile] != 1 || seen[""] != 0 {
+		t.Fatalf("search dirs should be deduplicated and non-empty: %v", dirs)
+	}
+	if !slices.Contains(dirs, "/usr/share/icons") {
+		t.Fatalf("the fixed search dirs should stay as a fallback: %v", dirs)
+	}
+	if !cursorThemeInstalled("Profile-Theme", dirs) {
+		t.Fatal("a theme on XCURSOR_PATH should count as installed")
 	}
 }
 

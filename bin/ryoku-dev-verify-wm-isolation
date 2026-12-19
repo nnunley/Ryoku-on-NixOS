@@ -36,13 +36,56 @@ ex=(
 )
 
 fail=0
+
+# patch_hits <regex> <file>: matches a patch introduces, as path:line:text. A
+# patch against a vendored tree carries that tree's own source in its context
+# and removed lines, and an edited line repeats it on the + side, so only a
+# match on an added line that no removed line of the same hunk already holds
+# is code this repo writes.
+patch_hits() {
+	local pat=$1 file=$2
+	local recs
+	recs="$(mktemp)"
+	awk -v OFS='\t' '
+		/^@@/ { hunk++; next }
+		/^(\+\+\+|---) / { next }
+		/^[+-]/ { print hunk, substr($0, 1, 1), NR, substr($0, 2) }
+	' "$file" >"$recs"
+	cut -f4- "$recs" | grep -noE -- "$pat" | awk -v file="$file" -F'\t' '
+		NR == FNR { hunk[FNR] = $1; side[FNR] = $2; line[FNR] = $3; text[FNR] = $4; next }
+		{
+			colon = index($0, ":")
+			rec = substr($0, 1, colon - 1)
+			m = substr($0, colon + 1)
+			if (side[rec] == "-") { removed[hunk[rec], m] = 1; next }
+			added[++n] = rec; match_of[n] = m
+		}
+		END {
+			for (i = 1; i <= n; i++) {
+				r = added[i]
+				if ((hunk[r], match_of[i]) in removed || seen[r]++) continue
+				printf "%s:%s:+%s\n", file, line[r], text[r]
+			}
+		}
+	' "$recs" -
+	rm -f "$recs"
+}
+
 # report <what> <regex> [extra pathspecs]: list every surviving match as
-# path:line:text on stderr and record a failure.
+# path:line:text on stderr and record a failure. Patch files are scanned for
+# what they introduce (patch_hits); the exclusions apply to them as well.
 report() {
 	local what=$1 pat=$2
 	shift 2
-	local hits
-	hits="$(git grep -nIE "$pat" -- "${ex[@]}" "$@" 2>/dev/null || true)"
+	local hits patches f
+	hits="$(git grep -nIE "$pat" -- "${ex[@]}" "$@" ':(exclude)*.patch' 2>/dev/null || true)"
+	local excludes=()
+	for f in "$@"; do [[ $f == ':(exclude)'* ]] && excludes+=("$f"); done
+	mapfile -t patches < <(git ls-files -- '*.patch' "${ex[@]}" "${excludes[@]}")
+	for f in "${patches[@]}"; do
+		hits+="$(printf '\n%s' "$(patch_hits "$pat" "$f")")"
+	done
+	hits="$(sed '/^$/d' <<<"$hits")"
 	[[ -n $hits ]] || return 0
 	printf 'wm-isolation: %s\n' "$what" >&2
 	printf '%s\n' "$hits" | sed 's/^/  /' >&2

@@ -3520,15 +3520,25 @@ func reconcilePortalRouting(checkOnly bool) recResult {
 
 const defaultCursorTheme = "Bibata-Modern-Ice"
 
-// cursorSearchDirs: the XCursor theme search path, in load order. the system dir
-// (where ryoku-cursors installs the Bibata family) first, then the two per-user
+// cursorSearchDirs: the XCursor theme search path, in load order. XCURSOR_PATH
+// comes first because the cursor loader reads it; NixOS points it at the
+// system profile, where no theme sits under /usr/share/icons. Then the system
+// dir (where ryoku-cursors installs the Bibata family) and the two per-user
 // dirs a Hub-installed third-party theme can land in.
 func cursorSearchDirs() []string {
-	return []string{
+	candidates := strings.Split(os.Getenv("XCURSOR_PATH"), ":")
+	candidates = append(candidates,
 		"/usr/share/icons",
 		filepath.Join(sys.Home(), ".local", "share", "icons"),
 		filepath.Join(sys.Home(), ".icons"),
+	)
+	var dirs []string
+	for _, dir := range candidates {
+		if dir != "" && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
 	}
+	return dirs
 }
 
 // cursorThemeInstalled: is <theme>/cursors present under any search dir? a bare

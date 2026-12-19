@@ -293,7 +293,27 @@
           install -Dm644 "${lithicAppIcons}/ryostore.svg" "$out/share/icons/hicolor/scalable/apps/dev.ryoku.Ryomarket.svg"
         '';
       });
-      hyperionRyoportPackage = withLithicIcon hyperionRyoport.packages.${system}.default "ryoport" "dev.ryoku.ryoport" [ ];
+      # Ryoport's flake lists xorg.libX11 and friends, which nixpkgs deprecated:
+      # every system evaluation printed six warnings. Same list with the renamed
+      # attributes, the same packages; keep it in step with Ryoport's flake.nix
+      # when bumping the input.
+      hyperionRyoportBase = hyperionRyoport.packages.${system}.default.overrideAttrs (_: {
+        buildInputs = with hyperionPkgs; [
+          wayland
+          libxkbcommon
+          libGL
+          libglvnd
+          vulkan-headers
+          vulkan-loader
+          libx11
+          libxcursor
+          libxfixes
+          libxi
+          libxrandr
+          libxcb
+        ];
+      });
+      hyperionRyoportPackage = withLithicIcon hyperionRyoportBase "ryoport" "dev.ryoku.ryoport" [ ];
 
       # Upstream's bundle (Hyperion nix/packages/default.nix) without those.
       # The Niri-only bundle also drops wmHyprland.

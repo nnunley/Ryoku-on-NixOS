@@ -285,7 +285,7 @@ func memoryProcessList(processes []memoryProcess, limit int) string {
 	}
 	parts := make([]string, 0, len(processes))
 	for _, process := range processes {
-		parts = append(parts, fmt.Sprintf("%s %d MiB", process.name, memoryMiB(process.rssKiB)))
+		parts = append(parts, fmt.Sprintf("%s %d MiB", memoryProcessName(process), memoryMiB(process.rssKiB)))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -328,11 +328,28 @@ func memoryReportLines(diagnostic memoryDiagnostics) []string {
 	return lines
 }
 
+// memoryProcessName: a usable program name for a cgroup process. /proc/<pid>/comm
+// is capped at 15 characters, which truncates a Nix-wrapped binary or a store-path
+// launcher script into something no allow list can match (".quickshell-wra",
+// "5qwyrz3zxkmzbg5"). argv[0]'s basename survives both, so prefer it and keep comm
+// as the fallback for a process whose cmdline is unreadable.
+func memoryProcessName(process memoryProcess) string {
+	argv := strings.Split(strings.TrimRight(process.cmdline, "\x00"), "\x00")
+	if len(argv) > 0 && argv[0] != "" {
+		switch base := filepath.Base(argv[0]); base {
+		case ".", "..", "/", "":
+		default:
+			return base
+		}
+	}
+	return process.name
+}
+
 func looksLikeUserApp(name string) bool {
 	name = strings.ToLower(name)
 	switch name {
-	case "qs", "adb", "cliphist", "flock", "bash", "sh", "dbus-monitor",
-		"ryoku", "lspci", "grep":
+	case "qs", "quickshell", "adb", "cliphist", "flock", "bash", "sh", "sleep",
+		"dbus-monitor", "ryoku", "lspci", "grep":
 		return false
 	}
 	return !strings.HasPrefix(name, "ryoku-") && !strings.HasPrefix(name, "ryogami") &&
@@ -417,7 +434,7 @@ func userAppsInShell(processes []memoryProcess, doctorPID int) []memoryProcess {
 	}
 	apps := make([]memoryProcess, 0, len(processes))
 	for _, process := range processes {
-		if looksLikeUserApp(process.name) && !isShellMemoryHelper(process.cmdline) &&
+		if looksLikeUserApp(memoryProcessName(process)) && !isShellMemoryHelper(process.cmdline) &&
 			!inProcessTree(process, doctorPID, byPID) {
 			apps = append(apps, process)
 		}

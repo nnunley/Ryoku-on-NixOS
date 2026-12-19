@@ -64,6 +64,8 @@ func TestCgroupProcessesFixture(t *testing.T) {
 	processes := cgroupProcesses(filepath.Join(root, "cgroup"), filepath.Join(root, "proc"))
 	want := []memoryProcess{
 		{pid: 101, name: "qs", rssKiB: 921600},
+		{pid: 505, ppid: 101, name: ".quickshell-wra", rssKiB: 890880,
+			cmdline: "/nix/store/jskiy4kirrfzlj2qvy3ap97ng5jlx8ik-quickshell-0.3.0/bin/quickshell\x00-c\x00shell\x00"},
 		{pid: 202, name: "electron", rssKiB: 524288},
 		{pid: 303, name: "python3", rssKiB: 65536},
 		{pid: 404, name: "ryoku-shell", rssKiB: 16384},
@@ -75,7 +77,7 @@ func TestCgroupProcessesFixture(t *testing.T) {
 	if len(apps) != 1 || apps[0].name != "electron" {
 		t.Fatalf("user apps = %#v, want electron only", apps)
 	}
-	if got := memoryProcessList(processes, 2); got != "qs 900 MiB, electron 512 MiB" {
+	if got := memoryProcessList(processes, 2); got != "qs 900 MiB, quickshell 870 MiB" {
 		t.Errorf("top RSS = %q", got)
 	}
 }
@@ -86,6 +88,7 @@ func TestLooksLikeUserApp(t *testing.T) {
 		userApp bool
 	}{
 		{name: "qs"},
+		{name: "quickshell"},
 		{name: "ryoku-shell"},
 		{name: "ryogami"},
 		{name: "ryogami-live"},
@@ -97,6 +100,7 @@ func TestLooksLikeUserApp(t *testing.T) {
 		{name: "flock"},
 		{name: "bash"},
 		{name: "sh"},
+		{name: "sleep"},
 		{name: "dbus-monitor"},
 		{name: "ryoku"},
 		{name: "lspci"},
@@ -245,5 +249,133 @@ func TestVoidMemoryDiagnosticsSkipsSystemd(t *testing.T) {
 	lines := strings.Join(memoryReportLines(diagnostic), "\n")
 	if strings.Contains(lines, "systemd-oomd") || strings.Contains(lines, "ryoku-shell.service") {
 		t.Fatalf("Void memory report contains systemd details:\n%s", lines)
+	}
+}
+
+// NixOS installs Quickshell as a wrapped binary and launches the shell service
+// through a store-path script, so /proc/<pid>/comm carries a 15-char truncation
+// (".quickshell-wra", "5qwyrz3zxkmzbg5") rather than a usable program name.
+// Observed on NixOS 26.05 with Ryoku 1.0.7. The shell's own surfaces must not be
+// reported as stray user apps; a real user app in the cgroup still must be.
+func TestUserAppsInShellResolvesWrappedAndStorePathNames(t *testing.T) {
+	processes := []memoryProcess{
+		{pid: 11338, name: "5qwyrz3zxkmzbg5", rssKiB: 4096,
+			cmdline: "/nix/store/8favl12dxjfxwzgqq5jh53k2kjn19nn9-bash-5.3p9/bin/bash\x00/nix/store/5qwyrz3zxkmzbg5lb0vaz4xjwsmsd6n4-ryoku-shell-session-launcher\x00"},
+		{pid: 11511, name: ".quickshell-wra", rssKiB: 890880,
+			cmdline: "/nix/store/jskiy4kirrfzlj2qvy3ap97ng5jlx8ik-quickshell-0.3.0/bin/quickshell\x00-c\x00shell\x00"},
+		{pid: 26293, name: ".quickshell-wra", rssKiB: 578560,
+			cmdline: "/nix/store/jskiy4kirrfzlj2qvy3ap97ng5jlx8ik-quickshell-0.3.0/bin/quickshell\x00-c\x00hub\x00"},
+		{pid: 40001, name: "electron", rssKiB: 524288,
+			cmdline: "/nix/store/zzzz-electron-38.0.0/bin/electron\x00"},
+	}
+
+	apps := userAppsInShell(processes, 0)
+
+	if len(apps) != 1 {
+		var got []string
+		for _, a := range apps {
+			got = append(got, a.name)
+		}
+		t.Fatalf("expected only the real user app to be reported, got %d: %v", len(apps), got)
+	}
+	if apps[0].pid != 40001 {
+		t.Errorf("expected pid 40001 (electron), got pid %d (%s)", apps[0].pid, apps[0].name)
+	}
+}
+
+// cgroupProcesses must read /proc/<pid>/cmdline, not only status. Without it the
+// wrapped-binary resolution in memoryProcessName has nothing to work from, so the
+// shell's own Quickshell surfaces are reported as stray user apps on NixOS.
+func TestCgroupProcessesReadsCmdline(t *testing.T) {
+	root := memoryFixture(t, "")
+	processes := cgroupProcesses(filepath.Join(root, "cgroup"), filepath.Join(root, "proc"))
+
+	var wrapped *memoryProcess
+	for i := range processes {
+		if processes[i].pid == 505 {
+			wrapped = &processes[i]
+			break
+		}
+	}
+	if wrapped == nil {
+		t.Fatal("fixture pid 505 was not gathered")
+	}
+	if wrapped.cmdline == "" {
+		t.Fatalf("pid 505 cmdline is empty; memoryProcessName cannot resolve %q", wrapped.name)
+	}
+	if got := memoryProcessName(*wrapped); got != "quickshell" {
+		t.Errorf("memoryProcessName = %q, want %q", got, "quickshell")
+	}
+}
+
+// A cmdline whose argv[0] has no usable basename must fall back to comm rather
+// than reporting the path fragment as a program name. filepath.Base never
+// returns "" for a non-empty input, but it does return ".", ".." and "/", and a
+// process is free to set argv[0] to any of them.
+func TestMemoryProcessNameFallsBackWhenArgv0HasNoBasename(t *testing.T) {
+	tests := []struct {
+		name    string
+		cmdline string
+		want    string
+	}{
+		{name: "empty cmdline", cmdline: "", want: "truncated-comm"},
+		{name: "only separators", cmdline: "\x00\x00", want: "truncated-comm"},
+		{name: "dot", cmdline: ".\x00", want: "truncated-comm"},
+		{name: "dot dot", cmdline: "..\x00", want: "truncated-comm"},
+		{name: "trailing dot dot", cmdline: "/nix/store/..\x00", want: "truncated-comm"},
+		{name: "root", cmdline: "/\x00", want: "truncated-comm"},
+		{name: "real path", cmdline: "/nix/store/abc-quickshell/bin/quickshell\x00", want: "quickshell"},
+		{name: "bare name", cmdline: "sleep\x0030\x00", want: "sleep"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			process := memoryProcess{name: "truncated-comm", cmdline: test.cmdline}
+			if got := memoryProcessName(process); got != test.want {
+				t.Errorf("memoryProcessName(%q) = %q, want %q", test.cmdline, got, test.want)
+			}
+		})
+	}
+}
+
+// The shell spawns cava for its audio visualiser, parented to the Quickshell
+// process and pointed at a generated ryoku-cava config. Upstream fixed this in
+// 610dcd086; the vendored copy never carried the fix.
+func TestUserAppsInShellSkipsTheShellsOwnCava(t *testing.T) {
+	processes := []memoryProcess{
+		{pid: 1416082, ppid: 1412333, name: "cava", rssKiB: 15360,
+			cmdline: "/nix/store/26k4iqm7nbl4az820l0gv63ifhx95l3x-cava-0.10.7/bin/cava\x00-p\x00/run/user/1000/ryoku-cava-1412333-731d861a9c00.conf\x00"},
+	}
+
+	if apps := userAppsInShell(processes, 0); len(apps) != 0 {
+		t.Errorf("expected the shell's own cava to be ignored, got %#v", apps)
+	}
+}
+
+// Poll loops in the shell's helper scripts leave short-lived sleeps in the
+// cgroup. argv[0] is bare "sleep" when the script relies on PATH and a store
+// path when it does not; both are shell plumbing, like the allow-listed bash.
+func TestUserAppsInShellSkipsPollLoopSleeps(t *testing.T) {
+	processes := []memoryProcess{
+		{pid: 1504049, ppid: 1416485, name: "sleep", rssKiB: 4096, cmdline: "sleep\x001\x00"},
+		{pid: 1504078, ppid: 1412198, name: "/nix/store/p7ip", rssKiB: 4096,
+			cmdline: "/nix/store/p7ip75rls2g87d1yy4568djpa244c7ww-coreutils-9.11/bin/sleep\x000.1\x00"},
+	}
+
+	if apps := userAppsInShell(processes, 0); len(apps) != 0 {
+		t.Errorf("expected poll-loop sleeps to be ignored, got %#v", apps)
+	}
+}
+
+// The diagnostic report is what users paste into bug reports, so its top-RSS
+// line should name programs the same way the check does. Raw comm leaks the
+// 15-char truncation (".quickshell-wra") into output a human has to read.
+func TestMemoryProcessListUsesResolvedNames(t *testing.T) {
+	processes := []memoryProcess{
+		{pid: 11511, name: ".quickshell-wra", rssKiB: 792576,
+			cmdline: "/nix/store/jskiy4kirrfzlj2qvy3ap97ng5jlx8ik-quickshell-0.3.0/bin/quickshell\x00-c\x00shell\x00"},
+	}
+
+	if got := memoryProcessList(processes, 2); got != "quickshell 774 MiB" {
+		t.Errorf("top RSS = %q, want %q", got, "quickshell 774 MiB")
 	}
 }

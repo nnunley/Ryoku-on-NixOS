@@ -305,6 +305,9 @@
       withoutPaths = drop: builtins.filter
         (p: !(builtins.elem (toString p) (map toString drop)));
 
+      # Settings' Installed apps reads gpk, as on every other distribution.
+      hyperionGpk = hyperionPkgs.callPackage ./nix/packages/gpk.nix { };
+
       # Upstream installs Prowl's generic-Linux release binary, which cannot
       # start on NixOS; build the same release from source in Hyperion's set.
       hyperionProwl = import ./nix/packages/prowl-agent.nix { pkgs = hyperionPkgs; };
@@ -565,6 +568,7 @@ EOF
       hyperionNixosBridges = [
         ryoku.nixosSystemBridge
         ryoku.nixUpdate
+        hyperionGpk
       ];
 
       # The synced Phone panel requires the matching Lithic controls and tokens.
@@ -821,6 +825,7 @@ EOF
         ryoku-hyperion-desktop-data = hyperionDesktopData;
         ryoku-hyperion-cli = hyperionCli;
         ryoku-hyperion-prowl = hyperionProwl;
+        gpk = hyperionGpk;
         ryoku-hyperion-ryostore = hyperionRyostore;
         ryoku-hyperion-qml-runtime = hyperionQmlRuntime;
         ryoku-hyperion-user-qml = hyperionUserQml;
@@ -1268,10 +1273,13 @@ EOF
           niriBundle = ryokuHyperionNiriNixosBundle;
         };
 
-        # Prowl runs on NixOS and is the one Hyperion's bundle installs.
+        # Prowl runs on NixOS and is the one Hyperion's bundle installs, next
+        # to the gpk Settings reads.
         ryoku-hyperion-prowl = pkgs.runCommand "ryoku-hyperion-prowl-check" { } ''
           HOME="$TMPDIR" ${ryokuHyperionNixosBundle}/bin/prowl --version
           test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/prowl)" = "${hyperionProwl}/bin/prowl"
+          test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/gpk)" = "${hyperionGpk}/bin/gpk"
+          ${hyperionGpk}/bin/gpk --version | grep -qx 'gpk ${hyperionGpk.version}'
           touch "$out"
         '';
 

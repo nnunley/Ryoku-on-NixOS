@@ -31,6 +31,13 @@
       flake = false;
     };
 
+    # gpk, the package viewer Settings' Installed apps reads. `gpk apps`
+    # needs 0.7.0 or newer; keep the tag and hyperionGpk's version together.
+    glazepkg = {
+      url = "github:neur0map/glazepkg/v0.7.1";
+      inputs.nixpkgs.follows = "ryokuHyperion/nixpkgs";
+    };
+
     # Compatibility input for existing consumers which follow their host
     # nixpkgs. Ryoku-owned packages deliberately do not build from this input.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -65,7 +72,7 @@
     };
   };
 
-  outputs = { self, umbriel, umbrielRyokuSrc, ryokuUpstream, ryokuHyperion, ryofilesSrc, ryomarket, ryostoreUnified, nixpkgs, ryokuPackagesNixpkgs, skwdWall, hyprglassSrc, bibataMaterialSrc, imgbordersSrc, inirSrc, ... }:
+  outputs = { self, umbriel, umbrielRyokuSrc, ryokuUpstream, ryokuHyperion, ryofilesSrc, ryomarket, ryostoreUnified, glazepkg, nixpkgs, ryokuPackagesNixpkgs, skwdWall, hyprglassSrc, bibataMaterialSrc, imgbordersSrc, inirSrc, ... }:
     let
       version =
         builtins.replaceStrings
@@ -308,7 +315,8 @@
         (p: !(builtins.elem (toString p) (map toString drop)));
 
       # Settings' Installed apps reads gpk, as on every other distribution.
-      hyperionGpk = hyperionPkgs.callPackage ./nix/packages/gpk.nix { };
+      # Its flake stamps the commit as the version; report the release.
+      hyperionGpk = glazepkg.packages.${system}.gpk.override { version = "0.7.1"; };
 
       # Port af621bd5's deployed-provider switch and NixOS session discovery
       # into the pinned Hyperion binaries, including their vendored WM seam.

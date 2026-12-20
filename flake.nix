@@ -307,6 +307,9 @@
       withoutPaths = drop: builtins.filter
         (p: !(builtins.elem (toString p) (map toString drop)));
 
+      # Settings' Installed apps reads gpk, as on every other distribution.
+      hyperionGpk = hyperionPkgs.callPackage ./nix/packages/gpk.nix { };
+
       # Port af621bd5's deployed-provider switch and NixOS session discovery
       # into the pinned Hyperion binaries, including their vendored WM seam.
       hyperionChannelCli = ryoku.cli.overrideAttrs (old: {
@@ -591,6 +594,7 @@ EOF
       hyperionNixosBridges = [
         ryoku.nixosSystemBridge
         ryoku.nixUpdate
+        hyperionGpk
       ];
 
       # The synced Phone panel requires the matching Lithic controls and tokens.
@@ -841,6 +845,7 @@ EOF
         ryoku-hyperion-wm-niri = hyperionWmNiri;
         ryoku-hyperion-desktop-data = hyperionDesktopData;
         ryoku-hyperion-cli = hyperionCli;
+        gpk = hyperionGpk;
         ryoku-hyperion-ryostore = hyperionRyostore;
         ryoku-hyperion-qml-runtime = hyperionQmlRuntime;
         ryoku-hyperion-user-qml = hyperionUserQml;
@@ -1345,6 +1350,13 @@ EOF
           fullBundle = ryokuHyperionNixosBundle;
           niriBundle = ryokuHyperionNiriNixosBundle;
         };
+
+        # Settings reads the gpk the bundle installs.
+        ryoku-hyperion-gpk = pkgs.runCommand "ryoku-hyperion-gpk-check" { } ''
+          test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/gpk)" = "${hyperionGpk}/bin/gpk"
+          ${hyperionGpk}/bin/gpk --version | grep -qx 'gpk ${hyperionGpk.version}'
+          touch "$out"
+        '';
 
         ryoku-hyperion-cli-lithic = pkgs.runCommand "ryoku-hyperion-cli-lithic-check"
           { nativeBuildInputs = [ pkgs.python3 pkgs.bash ]; } ''

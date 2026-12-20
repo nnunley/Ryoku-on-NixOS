@@ -2,14 +2,14 @@
 
 pkgs.buildGoModule rec {
   pname = "prowl";
-  version = "0.17.2";
+  version = "0.17.3";
 
   src =
     pkgs.fetchFromGitHub {
       owner = "neur0map";
       repo = "prowl";
-      rev = "5ba05eb922ff023e3cbc2b9a3768829179bca980";
-      hash = "sha256-OslMKhH48f0XcfUlZ5DaDWyRmLb+fWM/qnU0p9C+Zyo=";
+      rev = "173fc779b17008a1a0d495313eaf2ba31c185103";
+      hash = "sha256-BGrO4W8CR/sTWWAWKDbHZQETy+34R1cTZTdZ1cngSVU=";
     };
 
   vendorHash = "sha256-EB+usU80HUIdhzg1MXAj/2uE/bOKqWVyX4A9Xk9NVUs=";
@@ -30,7 +30,7 @@ pkgs.buildGoModule rec {
     "sqlite_fts5"
   ];
 
-  # Rashin and the CLI run this binary as prowl.
+  # Oni and the CLI run this binary as prowl.
   subPackages = [
     "cmd/prowl"
   ];
@@ -46,7 +46,7 @@ pkgs.buildGoModule rec {
 
   meta = {
     description =
-      "Local code-intelligence indexer and MCP server used by Ryoku Rashin";
+      "Local code-intelligence engine that Ryoku Oni drives for project indexing";
 
     homepage =
       "https://github.com/neur0map/prowl";

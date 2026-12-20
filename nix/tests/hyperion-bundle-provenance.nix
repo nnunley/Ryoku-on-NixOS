@@ -12,6 +12,7 @@
   hyperionQmlRuntime,
   hyperionWmHyprland,
   hyperionWmNiri,
+  hyperionProwl,
   hyperionCli,
   hyperionRyostore,
   hyperionOptionalApps,
@@ -68,7 +69,8 @@ let
         else if out p == out hyperionRyoku.desktopData then hyperionDesktopData
         else if out p == out hyperionRyoku.qml then hyperionQmlRuntime
         else if out p == out hyperionRyoku.wmHyprland then hyperionWmHyprland
-        else if out p == out hyperionRyoku.wmNiri then hyperionWmNiri else p)
+        else if out p == out hyperionRyoku.wmNiri then hyperionWmNiri
+        else if out p == out hyperionRyoku.prowl then hyperionProwl else p)
     (without (hyperionOptionalApps ++ hyperionRetired ++ hyperionModuleApps) upstreamPaths);
 
   # Core shell, CLI, Hub, Ryogami, Niri and the core v2 apps.

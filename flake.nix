@@ -305,6 +305,10 @@
       withoutPaths = drop: builtins.filter
         (p: !(builtins.elem (toString p) (map toString drop)));
 
+      # Upstream installs Prowl's generic-Linux release binary, which cannot
+      # start on NixOS; build the same release from source in Hyperion's set.
+      hyperionProwl = import ./nix/packages/prowl-agent.nix { pkgs = hyperionPkgs; };
+
       # Port af621bd5's deployed-provider switch and NixOS session discovery
       # into the pinned Hyperion binaries, including their vendored WM seam.
       hyperionChannelCli = ryoku.cli.overrideAttrs (old: {
@@ -543,7 +547,8 @@ EOF
             else if toString p == toString hyperionRyoku.desktopData then hyperionDesktopData
             else if toString p == toString hyperionRyoku.qml then hyperionQmlRuntime
             else if toString p == toString hyperionRyoku.wmHyprland then hyperionWmHyprland
-            else if toString p == toString hyperionRyoku.wmNiri then hyperionWmNiri else p)
+            else if toString p == toString hyperionRyoku.wmNiri then hyperionWmNiri
+            else if toString p == toString hyperionRyoku.prowl then hyperionProwl else p)
         (withoutPaths (hyperionOptionalApps ++ hyperionRetired ++ hyperionModuleApps) hyperionRyoku.bundle.paths);
       hyperionNiriOnlyComponents =
         withoutPaths [ hyperionWmHyprland ] hyperionComponents;
@@ -815,6 +820,7 @@ EOF
         ryoku-hyperion-wm-niri = hyperionWmNiri;
         ryoku-hyperion-desktop-data = hyperionDesktopData;
         ryoku-hyperion-cli = hyperionCli;
+        ryoku-hyperion-prowl = hyperionProwl;
         ryoku-hyperion-ryostore = hyperionRyostore;
         ryoku-hyperion-qml-runtime = hyperionQmlRuntime;
         ryoku-hyperion-user-qml = hyperionUserQml;
@@ -1255,12 +1261,19 @@ EOF
         '';
 
         ryoku-hyperion-bundle-provenance = import ./nix/tests/hyperion-bundle-provenance.nix {
-          inherit pkgs hyperionRyoku hyperionShell hyperionRyogami hyperionHelpers hyperionHub hyperionRyoget hyperionCli hyperionRyostore hyperionDesktopData hyperionOptionalApps hyperionRetired hyperionModuleApps hyperionQmlRuntime hyperionWmHyprland hyperionWmNiri;
+          inherit pkgs hyperionRyoku hyperionShell hyperionRyogami hyperionHelpers hyperionHub hyperionRyoget hyperionCli hyperionRyostore hyperionDesktopData hyperionOptionalApps hyperionRetired hyperionModuleApps hyperionQmlRuntime hyperionWmHyprland hyperionWmNiri hyperionProwl;
           hyperionPackages = ryokuHyperion.packages.${system};
           bridges = hyperionNixosBridges;
           fullBundle = ryokuHyperionNixosBundle;
           niriBundle = ryokuHyperionNiriNixosBundle;
         };
+
+        # Prowl runs on NixOS and is the one Hyperion's bundle installs.
+        ryoku-hyperion-prowl = pkgs.runCommand "ryoku-hyperion-prowl-check" { } ''
+          HOME="$TMPDIR" ${ryokuHyperionNixosBundle}/bin/prowl --version
+          test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/prowl)" = "${hyperionProwl}/bin/prowl"
+          touch "$out"
+        '';
 
         ryoku-hyperion-cli-lithic = pkgs.runCommand "ryoku-hyperion-cli-lithic-check"
           { nativeBuildInputs = [ pkgs.python3 pkgs.bash ]; } ''

@@ -16,6 +16,10 @@ case "${1:-}" in
     update|status|track|rollback|recovery|snapshots|boot-guard|boot-menu|version|--version|-v|doctor)
         exec @native@ "$@"
         ;;
+    apps)
+        shift
+        exec @apps@ "$@"
+        ;;
     *)
         exec @hyperion@ "$@"
         ;;

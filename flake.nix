@@ -305,6 +305,14 @@
       withoutPaths = drop: builtins.filter
         (p: !(builtins.elem (toString p) (map toString drop)));
 
+      # `ryoku apps` for Ryoku's own apps in the user's Nix profile, where
+      # Arch's command reads pacman.
+      ryokuNixApps = hyperionPkgs.writeShellApplication {
+        name = "ryoku-nix-apps";
+        runtimeInputs = [ hyperionPkgs.jq hyperionPkgs.coreutils hyperionPkgs.util-linux ];
+        text = builtins.readFile ./nix/scripts/ryoku-nix-apps;
+      };
+
       # Settings' Installed apps reads gpk, as on every other distribution.
       hyperionGpk = hyperionPkgs.callPackage ./nix/packages/gpk.nix { };
 
@@ -327,6 +335,7 @@
           substitute ${./nix/scripts/ryoku-hyperion-cli} "$out/bin/ryoku" \
             --replace-fail '@bash@' "${hyperionPkgs.runtimeShell}" \
             --replace-fail '@native@' "${hyperionChannelCli}/bin/ryoku" \
+            --replace-fail '@apps@' "${ryokuNixApps}/bin/ryoku-nix-apps" \
             --replace-fail '@hyperion@' "$out/bin/.ryoku-hyperion-entry"
           chmod +x "$out/bin/ryoku"
 
@@ -448,6 +457,16 @@ EOF
           ./nix/patches/hyperion-home-facts.patch
         ];
         postPatch = (old.postPatch or "") + ''
+          # Ryoku's own apps live in the user's Nix profile: `ryoku apps`
+          # changes them as the user and prints the same progress events
+          # as the root helper does on Arch.
+          substituteInPlace ryoku/hub/quickshell/components/installed-apps/apps.js \
+            --replace-fail 'return ["pkexec", "ryoku-host", "apps", "--stdin-cancel", "ryoku", verb, id];' \
+                           'return ["ryoku", "apps", verb, id, "--events"];'
+          substituteInPlace ryoku/hub/quickshell/components/installed-apps/apps.test.mjs \
+            --replace-fail '["pkexec", "ryoku-host", "apps", "--stdin-cancel", "ryoku", "update", "ryotunes"]' \
+                           '["ryoku", "apps", "update", "ryotunes", "--events"]'
+
           # The Hyperion pin predates Qylock's render-loop and DPMS fixes.
           lock=ryoku/lockscreen/qylock/quickshell-lockscreen/lock.sh
           cp "${self}/$lock" "$lock"
@@ -825,6 +844,7 @@ EOF
         ryoku-hyperion-desktop-data = hyperionDesktopData;
         ryoku-hyperion-cli = hyperionCli;
         ryoku-hyperion-prowl = hyperionProwl;
+        ryoku-nix-apps = ryokuNixApps;
         gpk = hyperionGpk;
         ryoku-hyperion-ryostore = hyperionRyostore;
         ryoku-hyperion-qml-runtime = hyperionQmlRuntime;
@@ -1272,6 +1292,24 @@ EOF
           fullBundle = ryokuHyperionNixosBundle;
           niriBundle = ryokuHyperionNiriNixosBundle;
         };
+
+        # `ryoku apps` reads and changes the Nix profile like Arch's command.
+        ryoku-nix-apps = pkgs.runCommand "ryoku-nix-apps-check"
+          { nativeBuildInputs = [ pkgs.bash pkgs.jq pkgs.coreutils pkgs.util-linux ]; } ''
+            RYOKU_NIX_APPS=${./nix/scripts/ryoku-nix-apps} bash ${./nix/tests/test-ryoku-nix-apps.sh}
+            touch "$out"
+          '';
+
+        # Installed apps' pure parts, with Ryoku's apps changed through
+        # `ryoku apps` instead of the root helper.
+        ryoku-hyperion-installed-apps = pkgs.runCommand "ryoku-hyperion-installed-apps-check"
+          { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+            dir=${hyperionDesktopData}/share/ryoku/config/quickshell/hub/components/installed-apps
+            grep -qF 'return ["ryoku", "apps", verb, id, "--events"];' "$dir/apps.js"
+            cp -r "$dir" installed-apps
+            node --test installed-apps/apps.test.mjs
+            touch "$out"
+          '';
 
         # Prowl runs on NixOS and is the one Hyperion's bundle installs, next
         # to the gpk Settings reads.

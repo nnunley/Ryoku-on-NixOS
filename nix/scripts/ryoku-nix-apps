@@ -1,0 +1,274 @@
+# `ryoku apps` on NixOS. Ryoku's own apps live in the user's Nix profile
+# (ryoku-hyperion-apps delivers them, RyoStore installs them), so the report
+# reads `nix profile list` and the verbs run `nix profile` as the user. The
+# output matches the Arch command: `ryoku apps list --json` is the same
+# report, and `--events` prints the progress stream gpk defines (plan, step,
+# log, done) for Settings' package job.
+
+flake=${RYOKU_APPS_FLAKE:-github:Ryoku-dev/Ryoku-on-NixOS/main}
+system=${RYOKU_APPS_SYSTEM:-$(uname -m)-linux}
+# The user's default profile unless RYOKU_NIX_PROFILE names another, as
+# ryoku-hyperion-shipped-apps reads it.
+profile=()
+if [[ -n ${RYOKU_NIX_PROFILE:-} ]]; then
+    profile=(--profile "$RYOKU_NIX_PROFILE")
+fi
+nix() { command nix --extra-experimental-features "nix-command flakes" "$@"; }
+# Bounds the wait for the newest versions, so an offline box still answers.
+latest_timeout=${RYOKU_APPS_LATEST_TIMEOUT:-8}
+
+catalogue='[
+  {"id": "ryotunes", "name": "Ryotunes",
+   "summary": "The music player, in your Ryoku style and colours.",
+   "desktop_id": "ryotunes.desktop", "homepage": "https://github.com/ryoku-dev/ryotunes"},
+  {"id": "ryoport", "name": "Ryoport",
+   "summary": "The fleet dashboard for virtual machines, SSH servers and remote consoles.",
+   "desktop_id": "dev.ryoku.ryoport.desktop", "homepage": "https://github.com/ryoku-dev/ryoport"},
+  {"id": "ryoni", "name": "Ryoni",
+   "summary": "Chat with agents, coordinate bots and schedule work.",
+   "desktop_id": "ryoku-ryoni.desktop", "homepage": "https://github.com/Ryoku-dev/ryoni"},
+  {"id": "ryomanager", "name": "Ryomanager",
+   "summary": "The system monitor and process manager.",
+   "desktop_id": "ryomanager.desktop", "homepage": "https://github.com/Ryoku-dev/ryomanager"},
+  {"id": "ryostore", "name": "Ryostore",
+   "summary": "The store for bar styles, plugins, widgets and more. Part of the Ryoku desktop.",
+   "desktop_id": "ryostore.desktop", "homepage": "https://github.com/ryoku-dev/ryostore-revamped",
+   "builtin": true}
+]'
+catalogue_ids=$(jq -c '[.[] | select(.builtin != true) | .id]' <<<"$catalogue")
+
+usage() {
+    printf 'Usage: ryoku apps list [--json]\n       ryoku apps update|remove <app> [--events]\n' >&2
+    exit 2
+}
+
+# The profile entries this flake installed, keyed by catalogue id:
+# {"<id>": {"name": <profile entry>, "paths": [<store paths>]}}.
+installed() {
+    nix profile list --json "${profile[@]}" | jq -c --arg system "$system" '
+        .elements | to_entries
+        | map(select((.value.originalUrl // "" | ascii_downcase | test("ryoku-on-nixos"))
+                     and (.value.attrPath // "" | startswith("packages." + $system + "."))))
+        | map({key: (.value.attrPath | ltrimstr("packages." + $system + ".")),
+               value: {name: .key, paths: .value.storePaths}})
+        | from_entries'
+}
+
+# "/nix/store/<hash>-ryoni-0.3.12" -> "0.3.12"
+version_of() {
+    local name=${1##*/}
+    name=${name#*-}
+    if [[ $name =~ -([0-9][^-]*)$ ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
+# The space an app adds: its closure, less what the system already has.
+size_of() {
+    nix path-info --json -r "$@" 2>/dev/null |
+        jq --rawfile system <(nix path-info -r /run/current-system 2>/dev/null) '
+            ($system | split("\n") | map({key: ., value: true}) | from_entries) as $has
+            | (if type == "array" then map({key: .path, value: .}) | from_entries else . end)
+            | to_entries | map(select($has[.key] | not))
+            | map(.value.narSize // 0) | add // 0' ||
+        printf '0'
+}
+
+# {"<id>": "<version>"} the flake offers now, cached per flake revision. A
+# cold evaluation can take a minute: past the timeout it finishes in the
+# background and the next report has it.
+latest_of() {
+    local cache=${XDG_CACHE_HOME:-$HOME/.cache}/ryoku/nix-apps-latest.json
+    local locked rev url
+    locked=$(timeout 10 nix flake metadata --json "$flake" 2>/dev/null) || { printf '{}'; return; }
+    rev=$(jq -r '.locked.rev // empty' <<<"$locked")
+    url=$(jq -r '.url // empty' <<<"$locked")
+    [[ -n $rev && -n $url ]] || { printf '{}'; return; }
+    if [[ ! -s $cache || $(jq -r '.rev // ""' "$cache" 2>/dev/null) != "$rev" ]]; then
+        mkdir -p "${cache%/*}"
+        local wanted apply
+        wanted=$(jq -r 'map(@json) | join(" ")' <<<"$catalogue_ids")
+        apply="p: builtins.mapAttrs (n: v: v.version or (builtins.parseDrvName v.name).version)
+            (builtins.intersectAttrs (builtins.listToAttrs (map (n: { name = n; value = null; }) [ $wanted ])) p)"
+        # shellcheck disable=SC2016 # the child's own positional parameters
+        setsid -f bash -o pipefail -c '
+            tmp=$(mktemp "$1.XXXXXX")
+            if nix --extra-experimental-features "nix-command flakes" \
+                    eval --json "$2#packages.$3" --apply "$5" 2>/dev/null |
+                jq -c --arg rev "$4" "{rev: \$rev, versions: .}" >"$tmp"; then
+                mv "$tmp" "$1"
+            else
+                rm -f "$tmp"
+            fi' _ "$cache" "$url" "$system" "$rev" "$apply" </dev/null >/dev/null 2>&1
+        local waited=0
+        while ((waited < latest_timeout * 10)); do
+            [[ -s $cache && $(jq -r '.rev // ""' "$cache" 2>/dev/null) == "$rev" ]] && break
+            sleep 0.1
+            waited=$((waited + 1))
+        done
+    fi
+    jq -c --arg rev "$rev" 'if .rev == $rev then .versions else {} end' "$cache" 2>/dev/null || printf '{}'
+}
+
+newer() { # newer <installed> <available>
+    [[ -n $2 && $1 != "$2" && $(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1) == "$2" ]]
+}
+
+report() {
+    local have ids=() id
+    have=$(installed)
+    mapfile -t ids < <(jq -r 'keys[]' <<<"$have")
+    local latest='{}'
+    if ((${#ids[@]} > 0)); then
+        latest=$(latest_of)
+    fi
+    local rows=()
+    while IFS= read -r app; do
+        id=$(jq -r .id <<<"$app")
+        local entry version="" size=0 avail="" update=false is_in=false
+        entry=$(jq -c --arg id "$id" '.[$id] // empty' <<<"$have")
+        if [[ -n $entry ]]; then
+            is_in=true
+            local paths=()
+            mapfile -t paths < <(jq -r '.paths[]' <<<"$entry")
+            version=$(version_of "${paths[0]}")
+            size=$(size_of "${paths[@]}")
+            avail=$(jq -r --arg id "$id" '.[$id] // ""' <<<"$latest")
+            if newer "$version" "$avail"; then
+                update=true
+            fi
+        fi
+        rows+=("$(jq -c --argjson isin "$is_in" --arg version "$version" --argjson size "$size" \
+            --arg latest "$avail" --argjson update "$update" '
+            (.builtin // false) as $builtin
+            | {id, name, summary, package: .id, homepage,
+               installed: ($isin or $builtin), version: $version, latest: $latest, update: $update,
+               size_bytes: $size, removable: ($builtin | not), builtin: $builtin,
+               desktop_id, lane: "nix", channel: "stable"}
+            | if .version == "" then del(.version) else . end
+            | if .latest == "" then del(.latest) else . end
+            | if .size_bytes == 0 then del(.size_bytes) else . end' <<<"$app")")
+    done < <(jq -c '.[]' <<<"$catalogue")
+    printf '%s\n' "${rows[@]}" | jq -sc '{schema: 1, apps: .}'
+}
+
+list() {
+    case "${1:-}" in
+        --json) report ;;
+        "")
+            report | jq -r '.apps[] | [.name,
+                (if .builtin then "built in"
+                 elif .update then "\(.version), update to \(.latest)"
+                 elif .installed then .version
+                 else "not installed" end)] | @tsv' |
+                while IFS=$'\t' read -r name state; do
+                    printf '%-11s %s\n' "$name" "$state"
+                done
+            ;;
+        *) usage ;;
+    esac
+}
+
+events=false
+emit() { $events && jq -cn "$@"; return 0; }
+
+change() {
+    local verb=$1 id=$2 app entry name
+    app=$(jq -c --arg id "$id" '.[] | select(.id == $id)' <<<"$catalogue")
+    if [[ -z $app ]]; then
+        fail 1 "$id is not one of Ryoku's apps"
+    fi
+    if [[ $(jq -r '.builtin // false' <<<"$app") == true ]]; then
+        fail 1 "$(jq -r .name <<<"$app") is part of the Ryoku desktop and updates with it"
+    fi
+    entry=$(installed | jq -c --arg id "$id" '.[$id] // empty')
+    if [[ -z $entry ]]; then
+        fail 1 "$(jq -r .name <<<"$app") is not installed"
+    fi
+    name=$(jq -r .name <<<"$entry")
+    local version
+    version=$(version_of "$(jq -r '.paths[0]' <<<"$entry")")
+
+    local op=upgrade
+    [[ $verb == remove ]] && op=remove
+    # shellcheck disable=SC2016 # a jq program
+    emit --arg action "$verb" --arg name "$id" --arg version "$version" \
+        '{event: "plan", action: $action, steps: [{manager: "nix", name: $name, version: $version}]}'
+    emit '{event: "step", index: 0, phase: "start"}'
+
+    local dir rc=0 cancelled=false
+    dir=$(mktemp -d)
+    mkfifo "$dir/out"
+    # Carriage returns end a line too, so a redrawn progress line becomes lines.
+    (while IFS= read -r chunk || [[ -n $chunk ]]; do
+        while IFS= read -r line; do
+            [[ -n ${line//[[:space:]]/} ]] || continue
+            if $events; then
+                jq -cn --arg line "$line" '{event: "log", index: 0, line: $line}'
+            else
+                printf '%s\n' "$line" >&2
+            fi
+        done <<<"${chunk//$'\r'/$'\n'}"
+    done <"$dir/out") &
+    local reader=$!
+    # The real command, not the nix function, so $! is the process to stop.
+    command nix --extra-experimental-features "nix-command flakes" \
+        profile "$op" "${profile[@]}" "$name" >"$dir/out" 2>&1 &
+    local child=$!
+    trap 'cancelled=true; kill -TERM "$child" 2>/dev/null' TERM INT
+    # A trapped signal ends `wait` early; wait again for the child's own exit.
+    while :; do
+        if wait "$child"; then
+            rc=0
+            break
+        else
+            rc=$?
+        fi
+        kill -0 "$child" 2>/dev/null || break
+    done
+    trap - TERM INT
+    wait "$reader" || true
+    rm -rf "$dir"
+
+    if $cancelled; then
+        rc=130
+    fi
+    # shellcheck disable=SC2016 # a jq program
+    emit --argjson exit "$rc" '{event: "step", index: 0, phase: "done", exit: $exit}'
+    if ((rc == 0)); then
+        emit '{event: "done", ok: true, exit: 0, error: ""}'
+        return 0
+    fi
+    local why="nix profile $op $name failed"
+    $cancelled && why="cancelled"
+    # shellcheck disable=SC2016 # a jq program
+    emit --argjson exit "$rc" --arg error "$why" '{event: "done", ok: false, exit: $exit, error: $error}'
+    $events || printf 'ryoku apps: %s\n' "$why" >&2
+    exit "$rc"
+}
+
+fail() {
+    # shellcheck disable=SC2016 # a jq program
+    emit --argjson exit "$1" --arg error "$2" '{event: "done", ok: false, exit: $exit, error: $error}'
+    printf 'ryoku apps: %s\n' "$2" >&2
+    exit "$1"
+}
+
+case "${1:-}" in
+    list) shift; list "$@" ;;
+    update | remove)
+        verb=$1
+        shift
+        args=()
+        for arg in "$@"; do
+            case "$arg" in
+                --events) events=true ;;
+                -*) usage ;;
+                *) args+=("$arg") ;;
+            esac
+        done
+        ((${#args[@]} == 1)) || usage
+        change "$verb" "${args[0]}"
+        ;;
+    *) usage ;;
+esac

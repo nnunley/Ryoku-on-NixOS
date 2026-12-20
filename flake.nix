@@ -46,6 +46,13 @@
       inputs.nixpkgs.follows = "ryokuHyperion/nixpkgs";
     };
 
+    # gpk, the package viewer Settings' Installed apps reads. `gpk apps`
+    # needs 0.7.0 or newer; keep the tag and hyperionGpk's version together.
+    glazepkg = {
+      url = "github:neur0map/glazepkg/v0.7.1";
+      inputs.nixpkgs.follows = "ryokuHyperion/nixpkgs";
+    };
+
     # Compatibility input for existing consumers which follow their host
     # nixpkgs. Ryoku-owned packages deliberately do not build from this input.
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -80,7 +87,7 @@
     };
   };
 
-  outputs = { self, umbriel, umbrielRyokuSrc, ryokuUpstream, ryokuHyperion, ryomarket, ryostoreUnified, hyperionRyomanagerSrc, hyperionRyotunesSrc, hyperionRyoport, nixpkgs, ryokuPackagesNixpkgs, skwdWall, hyprglassSrc, bibataMaterialSrc, imgbordersSrc, inirSrc, ... }:
+  outputs = { self, umbriel, umbrielRyokuSrc, ryokuUpstream, ryokuHyperion, ryomarket, ryostoreUnified, hyperionRyomanagerSrc, hyperionRyotunesSrc, hyperionRyoport, glazepkg, nixpkgs, ryokuPackagesNixpkgs, skwdWall, hyprglassSrc, bibataMaterialSrc, imgbordersSrc, inirSrc, ... }:
     let
       version =
         builtins.replaceStrings
@@ -314,7 +321,8 @@
       };
 
       # Settings' Installed apps reads gpk, as on every other distribution.
-      hyperionGpk = hyperionPkgs.callPackage ./nix/packages/gpk.nix { };
+      # Its flake stamps the commit as the version; report the release.
+      hyperionGpk = glazepkg.packages.${system}.gpk.override { version = "0.7.1"; };
 
       # Upstream installs Prowl's generic-Linux release binary, which cannot
       # start on NixOS; build the same release from source in Hyperion's set.

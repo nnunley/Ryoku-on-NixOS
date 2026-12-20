@@ -17,6 +17,28 @@
         "type": "github"
       }
     },
+    "glazepkg": {
+      "inputs": {
+        "nixpkgs": [
+          "ryokuHyperion",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795972271,
+        "narHash": "sha256-c89zdHe1SDxk6wxzPgMEEn8bVzFObV302ZIVjSRpKSU=",
+        "owner": "neur0map",
+        "repo": "glazepkg",
+        "rev": "63acf3a62c0dbddedefa2215d58c67b692a4a052",
+        "type": "github"
+      },
+      "original": {
+        "owner": "neur0map",
+        "ref": "v0.7.1",
+        "repo": "glazepkg",
+        "type": "github"
+      }
+    },
     "hyperionRyomanagerSrc": {
       "flake": false,
       "locked": {
@@ -193,6 +215,7 @@
     "root": {
       "inputs": {
         "bibataMaterialSrc": "bibataMaterialSrc",
+        "glazepkg": "glazepkg",
         "hyperionRyomanagerSrc": "hyperionRyomanagerSrc",
         "hyperionRyoport": "hyperionRyoport",
         "hyperionRyotunesSrc": "hyperionRyotunesSrc",

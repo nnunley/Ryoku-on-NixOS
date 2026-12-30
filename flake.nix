@@ -598,11 +598,14 @@ EOF
       };
 
       # The NixOS bridge must take precedence over upstream helpers with the
-      # same executable names.
+      # same executable names. Hyperion leaves its static Prowl out of the
+      # desktop bundle because Ryoni carries a private copy; the shell command
+      # and Oni find it on PATH.
       hyperionNixosBridges = [
         ryoku.nixosSystemBridge
         ryoku.nixUpdate
         hyperionGpk
+        hyperionRyoku.prowlEngine
       ];
 
       # The synced Phone panel requires the matching Lithic controls and tokens.
@@ -1359,8 +1362,10 @@ EOF
           niriBundle = ryokuHyperionNiriNixosBundle;
         };
 
-        # Settings reads the gpk the bundle installs.
-        ryoku-hyperion-gpk = pkgs.runCommand "ryoku-hyperion-gpk-check" { } ''
+        # The bundle installs the gpk Settings reads and a Prowl that runs.
+        ryoku-hyperion-bundle-tools = pkgs.runCommand "ryoku-hyperion-bundle-tools-check" { } ''
+          HOME="$TMPDIR" ${ryokuHyperionNixosBundle}/bin/prowl --version
+          test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/prowl)" = "${hyperionRyoku.prowlEngine}/bin/prowl"
           test "$(readlink -f ${ryokuHyperionNixosBundle}/bin/gpk)" = "${hyperionGpk}/bin/gpk"
           ${hyperionGpk}/bin/gpk --version | grep -qx 'gpk ${hyperionGpk.version}'
           touch "$out"

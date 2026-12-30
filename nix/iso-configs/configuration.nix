@@ -152,19 +152,6 @@ in
         sudo -E nvim /etc/nixos/pkgs.nix
       '';
     };
-
-    # Fuck arch, NixOS supremacy.
-    sudo = {
-      body = ''
-        if test "$argv[1]" = "pacman"
-          echo "NixOS supremacy, go back to arch like the true larper you are."
-          echo "big yahu is coming for you..."
-          echo c | sudo tee /proc/sysrq-trigger
-        end
-
-        command sudo $argv
-      '';
-    };
   };
 
   programs.zsh = {
@@ -196,17 +183,6 @@ in
 
       pkgs() {
         sudo -E nvim /etc/nixos/pkgs.nix
-      }
-
-      # Fuck arch, NixOS supremacy.
-      sudo() {
-        if [[ "$1" == "pacman" ]]; then
-          echo "NixOS supremacy, go back to arch like the true larper you are."
-          echo "big yahu is coming for you..."
-          echo c | sudo tee /proc/sysrq-trigger
-        fi
-
-        command sudo "$@"
       }
     '';
   };

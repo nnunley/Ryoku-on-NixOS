@@ -1,0 +1,33 @@
+--- a/resource_tier.go
++++ b/resource_tier.go
+@@ -68,7 +68,7 @@
+ 	if !shellCategory(category) {
+ 		return fmt.Errorf("metadata is only defined for subshells")
+ 	}
+-	if metadata.ResourceTier == "" && metadata.StandaloneBar && metadata.ResourceDelta == nil {
++	if metadata.ResourceTier == "" && (metadata.StandaloneBar || metadata.ComponentsOnly) && metadata.ResourceDelta == nil {
+ 		return nil
+ 	}
+ 	if !validResourceTier(metadata.ResourceTier) {
+--- a/resource_tier_test.go
++++ b/resource_tier_test.go
+@@ -53,6 +53,19 @@
+ 	}
+ }
+ 
++func TestRegistryAcceptsAnUnmeasuredComponentsOnlyItem(t *testing.T) {
++	var entry ProductEntry
++	if err := json.Unmarshal([]byte(`{"id":"demo","metadata":{"componentsOnly":true}}`), &entry); err != nil {
++		t.Fatal(err)
++	}
++	if err := validateProductMetadata("subshells", entry.Metadata); err != nil {
++		t.Fatalf("an unmeasured components-only item must not fail the catalogue: %v", err)
++	}
++	if metadata := itemMetadata(entry.Metadata); metadata["componentsOnly"] != true {
++		t.Fatalf("components-only flag missing: %v", metadata)
++	}
++}
++
+ // names picked so A to Z differs from tier order
+ func measuredBarstyles(t *testing.T) {
+ 	f := newShellFixture(t)

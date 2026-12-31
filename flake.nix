@@ -388,6 +388,7 @@
         patches = (old.patches or [ ]) ++ [
           ./nix/patches/hyperion-ryostore-license.patch
           ./nix/patches/hyperion-ryostore-rolling-catalogue.patch
+          ./nix/patches/hyperion-ryostore-components-only.patch
         ];
         postPatch = (old.postPatch or "") + ''
           substituteInPlace shell_kinds_test.go \
@@ -397,7 +398,7 @@
         doCheck = true;
         checkPhase = ''
           runHook preCheck
-          go test -mod=vendor -run 'Test(NixOSRollingCatalogue|ShellCatalog|Legacy|ModifiedLegacy|ShellsRequire|ProductEntry|Unified|ExpiredSnapshot|RetainedLegacy|WarmCannot|ExplicitLegacy)' .
+          go test -mod=vendor -run 'Test(NixOSRollingCatalogue|RegistryAcceptsAnUnmeasuredComponentsOnlyItem|RegistryCanDeclareAnIndependentBar|RegistryResourceMetadataIsStrict|ShellCatalog|Legacy|ModifiedLegacy|ShellsRequire|ProductEntry|Unified|ExpiredSnapshot|RetainedLegacy|WarmCannot|ExplicitLegacy)' .
           runHook postCheck
         '';
       });

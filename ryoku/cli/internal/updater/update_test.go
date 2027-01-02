@@ -201,6 +201,25 @@ func TestVoidSnapshotHelperUsesPackageAndServiceSeams(t *testing.T) {
 	}
 }
 
+func TestPublishPromptCarriesItems(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	progress.begin(pkgSteps)
+	t.Cleanup(progress.idle)
+	items := []string{"app/new.qml", "ignored.bin"}
+	publishPrompt("untracked-blockers", "Back up untracked files?", "detail",
+		[]string{"Back up and move", "Stay here"}, items...)
+	st := readRunState(t)
+	if st.Prompt == nil || st.Phase != "prompt" {
+		t.Fatalf("run-state prompt = %+v, phase = %q", st.Prompt, st.Phase)
+	}
+	if !reflect.DeepEqual(st.Prompt.Items, items) {
+		t.Errorf("prompt items = %q, want %q", st.Prompt.Items, items)
+	}
+	if !reflect.DeepEqual(st.Prompt.Options, []string{"Back up and move", "Stay here"}) {
+		t.Errorf("prompt options = %q", st.Prompt.Options)
+	}
+}
+
 // publishPrompt/awaitAnswer = the Hub consent back-channel. publish clears
 // stale answers, run-state carries the prompt, awaitAnswer reads + consumes.
 func TestPromptAnswerRoundTrip(t *testing.T) {
@@ -460,13 +479,13 @@ func TestRyokuInstallArgsStayInTheRyokuLane(t *testing.T) {
 func TestVoidUpdateTransactionsCarryManagedMarker(t *testing.T) {
 	t.Setenv("RYOKU_HOST_PKGMGR", "xbps")
 	set := []string{"ryoku-desktop", "ryogami"}
-	if got := strings.Join(ryokuInstallArgs(set), " "); got != "sudo env RYOKU_MANAGED_UPDATE=1 xbps-install -Syu ryoku-desktop ryogami" {
+	if got := strings.Join(ryokuInstallArgs(set), " "); got != "sudo env RYOKU_MANAGED_UPDATE=1 xbps-install -yu ryoku-desktop ryogami" {
 		t.Fatalf("Ryoku transaction = %q", got)
 	}
-	if got := strings.Join(systemUpgradeArgs(), " "); got != "sudo env RYOKU_MANAGED_UPDATE=1 xbps-install -Syu" {
+	if got := strings.Join(systemUpgradeArgs(), " "); got != "sudo env RYOKU_MANAGED_UPDATE=1 xbps-install -yu" {
 		t.Fatalf("system transaction = %q", got)
 	}
-	if got := strings.Join(ryokuMoveArgs(set), " "); got != "env RYOKU_MANAGED_UPDATE=1 xbps-install -Sfy ryoku-desktop ryogami" {
+	if got := strings.Join(ryokuMoveArgs(set), " "); got != "env RYOKU_MANAGED_UPDATE=1 xbps-install -fy ryoku-desktop ryogami" {
 		t.Fatalf("channel move = %q", got)
 	}
 }
@@ -670,67 +689,30 @@ func TestLogin1LocalGraphicalUserProperties(t *testing.T) {
 	}
 }
 
-func TestNeedsUpdateSleepGuard(t *testing.T) {
-	for _, tc := range []struct {
-		name             string
-		manager          host.PackageManager
-		init             host.InitSystem
-		graphicalPresent bool
-		localPresent     bool
-		want             bool
-	}{
-		{"runit SSH only", host.XBPS, host.Runit, false, false, false},
-		{"runit unnamed local desktop", host.XBPS, host.Runit, false, true, true},
-		{"runit known desktop", host.XBPS, host.Runit, true, true, true},
-		{"Fedora SSH only", host.DNF, host.Systemd, false, false, false},
-		{"Fedora local desktop", host.DNF, host.Systemd, false, true, true},
-		{"Arch SSH only", host.Pacman, host.Systemd, false, false, true},
+// With nobody logged in there is no sleep owner to replace, and login1 refuses
+// a block to a remote session, which stopped the update on Arch (systemd).
+func TestUpdateSleepGuardSkippedWithoutGraphicalSession(t *testing.T) {
+	for _, tc := range []struct{ name, manager, init string }{
+		{"Arch", "pacman", "systemd"},
+		{"Fedora", "dnf", "systemd"},
+		{"Void", "xbps", "runit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := needsUpdateSleepGuard(
-				tc.manager, tc.init, tc.graphicalPresent, tc.localPresent,
-			); got != tc.want {
-				t.Fatalf("needsUpdateSleepGuard() = %v, want %v", got, tc.want)
+			t.Setenv("RYOKU_HOST_PKGMGR", tc.manager)
+			t.Setenv("RYOKU_HOST_INIT", tc.init)
+			t.Setenv("PATH", t.TempDir())
+
+			guard, err := acquireUpdateSleepGuard(false)
+			if err != nil {
+				t.Fatalf("SSH-only guard acquisition failed: %v", err)
+			}
+			if guard == nil || guard.conn != nil || guard.transient {
+				t.Fatalf("SSH-only guard = %#v, want inert guard", guard)
+			}
+			if err := guard.Release(); err != nil {
+				t.Fatalf("release inert guard: %v", err)
 			}
 		})
-	}
-}
-
-func TestRunitUpdateSleepGuardSkippedWithoutGraphicalSession(t *testing.T) {
-	t.Setenv("RYOKU_HOST_INIT", "runit")
-	t.Setenv("PATH", t.TempDir())
-
-	guard, err := acquireUpdateSleepGuard(false)
-	if err != nil {
-		t.Fatalf("SSH-only guard acquisition failed: %v", err)
-	}
-	if guard == nil || guard.conn != nil || guard.transient {
-		t.Fatalf("SSH-only guard = %#v, want inert guard", guard)
-	}
-	if err := guard.Release(); err != nil {
-		t.Fatalf("release inert guard: %v", err)
-	}
-	t.Setenv("RYOKU_HOST_INIT", "systemd")
-	if _, err := acquireUpdateSleepGuard(false); err == nil ||
-		!strings.Contains(err.Error(), "systemctl is required") {
-		t.Fatalf("systemd SSH guard error = %v, want missing systemctl", err)
-	}
-}
-
-func TestDNFUpdateSleepGuardSkippedWithoutGraphicalSession(t *testing.T) {
-	t.Setenv("RYOKU_HOST_PKGMGR", "dnf")
-	t.Setenv("RYOKU_HOST_INIT", "systemd")
-	t.Setenv("PATH", t.TempDir())
-
-	guard, err := acquireUpdateSleepGuard(false)
-	if err != nil {
-		t.Fatalf("SSH-only Fedora guard acquisition failed: %v", err)
-	}
-	if guard == nil || guard.conn != nil || guard.transient {
-		t.Fatalf("SSH-only Fedora guard = %#v, want inert guard", guard)
-	}
-	if err := guard.Release(); err != nil {
-		t.Fatalf("release inert Fedora guard: %v", err)
 	}
 }
 
@@ -899,6 +881,7 @@ func TestDbRejection(t *testing.T) {
 		"ryoku.db: invalid or corrupted package":                  true,
 		"signature from repository is unknown":                    true,
 		"could not read db file":                                  true,
+		"error: failed to init transaction (unable to lock database); error: could not lock database: File exists": false,
 	}
 	for msg, want := range cases {
 		if got := dbRejection(errors.New(msg)); got != want {
@@ -1034,5 +1017,24 @@ func TestDoctorBinFollowsWhatTheUpdateMoved(t *testing.T) {
 	}
 	if got := doctorBin(false); got == built {
 		t.Errorf("packaged: doctorBin ran the stale home build %q", got)
+	}
+}
+
+// A compositor started by hand from a TTY is a login1 session of type tty, so
+// only its running shell says there is a desktop to protect.
+func TestSleepGuardCoversADesktopLogin1DoesNotName(t *testing.T) {
+	for _, c := range []struct {
+		name                  string
+		named, local, running bool
+		want                  bool
+	}{
+		{"nobody logged in", false, false, false, false},
+		{"started from a TTY", false, false, true, true},
+		{"display manager", true, false, true, true},
+		{"unnamed graphical session", false, true, false, true},
+	} {
+		if got := needsUpdateSleepGuard(c.named, c.local, c.running); got != c.want {
+			t.Errorf("%s: guard = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

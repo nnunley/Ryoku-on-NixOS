@@ -83,7 +83,9 @@ type console struct {
 	footer  func() string
 	steps   []conStep
 	cur     int
-	issues  int // checks doctor left open
+	issues  int      // checks doctor left open
+	left    []string // apps that stayed old, and why
+	notice  string   // what the person has to do now, last on screen
 	notes   []conNote
 	hidden  int
 	seen    map[string]bool
@@ -1049,10 +1051,16 @@ func (c *console) finish() {
 	}
 	if c.mode == conPlain {
 		fmt.Fprintf(c.w, "Update complete in %s. %s\n", total, what)
+		for _, line := range c.left {
+			fmt.Fprintln(c.w, line)
+		}
 		if c.issues > 0 {
 			fmt.Fprintln(c.w, c.issuesLine())
 		}
 		fmt.Fprintf(c.w, "Log: %s\n", updateLogPath())
+		if c.notice != "" {
+			fmt.Fprintln(c.w, c.notice)
+		}
 		return
 	}
 	in := c.inner()
@@ -1063,20 +1071,42 @@ func (c *console) finish() {
 	if what != "" {
 		fmt.Fprintln(c.w, "     "+c.brand(clip(what, in-5)))
 	}
+	for _, line := range c.left {
+		fmt.Fprintln(c.w, "  "+c.amber("!")+"  "+line)
+	}
 	if c.issues > 0 {
 		fmt.Fprintln(c.w, "  "+c.amber("!")+"  "+clip(c.issuesLine(), in-5))
 	}
 	fmt.Fprintln(c.w, "     "+c.dim(i18n.T("log")+"  "+tildePath(updateLogPath())))
+	if c.notice != "" {
+		fmt.Fprintln(c.w, "  "+c.amber("!")+"  "+c.bold(c.notice))
+	}
 	fmt.Fprintln(c.w)
 }
 
-func (c *console) setIssues(n int) {
+func (c *console) setNotice(text string) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	c.issues = n
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	c.notice = text
+}
+
+func (c *console) setIssues(issues []runIssue) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.issues, c.left = 0, nil
+	for _, issue := range issues {
+		if issue.ID == appLeftID {
+			c.left = append(c.left, issue.Name+": "+issue.Detail)
+		} else {
+			c.issues++
+		}
+	}
 }
 
 func (c *console) issuesLine() string {

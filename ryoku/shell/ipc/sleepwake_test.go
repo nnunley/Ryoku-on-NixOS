@@ -98,7 +98,16 @@ func TestHoldAwakeReAssertsOutputPower(t *testing.T) {
 	t.Cleanup(func() { wakeHold, wakeStep = oldHold, oldStep })
 
 	d := &daemon{wmc: wm.OpenNamed("testwm"), quit: make(chan struct{})}
+	d.kbRefresh = make(chan struct{}, 1)
+	d.confirmLockRecovery()
+	if len(d.kbRefresh) != 1 {
+		t.Fatal("lock did not request a keyboard snapshot")
+	}
+	<-d.kbRefresh
 	d.holdAwake(context.Background())
+	if len(d.kbRefresh) != 1 {
+		t.Fatal("wake did not request a keyboard snapshot")
+	}
 
 	b, err := os.ReadFile(logPath)
 	if err != nil {
@@ -867,6 +876,8 @@ func TestSleepSignalsRetryProtectionAfterResumeRace(t *testing.T) {
 		select {
 		case event := <-events:
 			got[event]++
+		// the fake reports an acquire before it holds, so look again without one
+		case <-time.After(time.Millisecond):
 		case <-deadline:
 			t.Fatalf("resume recovery events = %#v, delay attempts=%d protected=%v", got, delay.attemptCount(), cycle.protected())
 		}

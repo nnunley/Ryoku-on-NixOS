@@ -173,7 +173,7 @@ func applyItemPreset(itemID, presetID string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if presetID == item.ID+"-default" && item.Category == "subshells" && !item.Shell.ComponentsOnly && !item.Shell.StandaloneBar {
+	if presetID == item.ID+"-default" && item.Category == "subshells" && !item.Shell.ComponentsOnly {
 		return applySubshellPreset(item.ID)
 	}
 	if err := validateShellManifest(item.Category+"/"+item.ID, item.Shell); err != nil {
@@ -229,6 +229,12 @@ func presetMissesParts(preset subshellPreset) (bool, error) {
 // the user's own look first. whole also records the item as the subshell and
 // its bar.
 func applyPresetToItem(item shellInventoryItem, presetID string, preset subshellPreset, whole, missing bool, out io.Writer) error {
+	// the look plan reads files of the item, and a store item is packed until its first use
+	if item.Source == "store" {
+		if err := prepareShellItem(item, shellItemFilesystemRoot(item)); err != nil {
+			return fmt.Errorf("prepare subshell %s: %w", item.ID, err)
+		}
+	}
 	var plan lookPlan
 	if preset.System != nil {
 		var err error
@@ -236,10 +242,18 @@ func applyPresetToItem(item shellInventoryItem, presetID string, preset subshell
 			return err
 		}
 	}
+	// leaving a subshell takes what it set with it, before the next one writes
+	var failures []error
+	if whole {
+		// the ledger never stops a switch
+		if err := leaveSwitchLook(item.ID); err != nil {
+			fmt.Fprintln(out, err)
+		}
+	}
+	prior := beginSwitchLook(item.ID, whole, preset, plan)
 	if err := writeSubshellSelections(item, preset, whole); err != nil {
 		return err
 	}
-	var failures []error
 	if missing {
 		if _, err := runShellsRequire(true, false); err != nil {
 			failures = append(failures, fmt.Errorf("install the preset's parts: %w", err))
@@ -249,6 +263,9 @@ func applyPresetToItem(item shellInventoryItem, presetID string, preset subshell
 		if err := applyLookPlan(item, presetID, plan, out); err != nil {
 			failures = append(failures, err)
 		}
+	}
+	if err := recordSwitchLook(item.ID, whole, prior); err != nil {
+		fmt.Fprintln(out, err)
 	}
 	return errors.Join(failures...)
 }
@@ -300,11 +317,6 @@ func writeSubshellSelections(item shellInventoryItem, preset subshellPreset, who
 	shell := states[defaultShellConfigPath()]
 	oldShell, shellErr := os.ReadFile(defaultShellConfigPath())
 	oldLauncher, launcherErr := os.ReadFile(defaultLauncherConfigPath())
-	if item.Source == "store" {
-		if err := prepareShellItem(item, shellItemFilesystemRoot(item)); err != nil {
-			return fmt.Errorf("prepare subshell %s: %w", item.ID, err)
-		}
-	}
 
 	if whole {
 		shell["subshell"] = item.ID

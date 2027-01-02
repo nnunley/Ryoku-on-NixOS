@@ -38,6 +38,20 @@ Item {
         }
         return false;
     }
+    // Whether an icon, or one on the move, reaches into `area`.
+    function covers(area: rect): bool {
+        if (!root.visible)
+            return false;
+        if (root.dragPlan !== null || groupDrag.active || root.dialogOpen)
+            return true;
+        for (let i = 0; i < iconRepeater.count; ++i) {
+            const tile = iconRepeater.itemAt(i);
+            if (tile && (tile.dragging || tile.x < area.x + area.width && area.x < tile.x + tile.width
+                    && tile.y < area.y + area.height && area.y < tile.y + tile.height))
+                return true;
+        }
+        return false;
+    }
     Behavior on opacity {
         NumberAnimation { duration: Tokens.swap; easing.type: Tokens.ease }
     }
@@ -131,6 +145,12 @@ Item {
     function clearSelection() {
         if (root.selectedIds.length > 0)
             root.selectedIds = [];
+    }
+    // A press on the desktop outside the editor, where no marquee runs: one
+    // that lands on no icon lets the selection go.
+    function clickAway(x, y) {
+        if (!root.covers(Qt.rect(x, y, 1, 1)))
+            root.clearSelection();
     }
     function removeSelection() {
         if (root.selectedIds.length === 0)

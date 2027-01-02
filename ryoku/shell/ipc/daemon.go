@@ -172,6 +172,7 @@ type daemon struct {
 	wmTopic         *stateTopic
 	wmFocusTopic    *stateTopic
 	kbMemory        *kbLayoutMemory
+	kbRefresh       chan struct{}
 	nightlight      *nightlightState       // night-light self-heal (nil until started)
 	topicsMu        sync.Mutex             // guards topics
 	topics          map[string]*stateTopic // subsystem name -> pub/sub state topic
@@ -347,6 +348,7 @@ func runDaemon() error {
 		quit:            make(chan struct{}),
 		lastFail:        map[string]string{},
 		wmc:             wmc,
+		kbRefresh:       make(chan struct{}, 1),
 		sun:             daySun,
 	}
 	d.ln = ln
@@ -515,6 +517,7 @@ func (d *daemon) bootstrap() {
 	d.startStage()
 	go d.watchRyogami()
 	go d.watchMatugenKnobs()
+	go d.watchAppsPalette()
 	go d.ledsWorker()
 	d.startWM()
 	go d.watchPowerSounds()
@@ -1050,6 +1053,7 @@ func tailLines(path string, n int) string {
 func (d *daemon) supervise(name string) {
 	backoff := time.Second
 	memoryLimit := memoryCeiling(systemMemory())
+	var dead deadShell
 	for {
 		select {
 		case <-d.quit:
@@ -1167,6 +1171,9 @@ func (d *daemon) supervise(name string) {
 		if desktop != nil && desktop.intentional.Load() {
 			backoff = time.Second
 			continue
+		}
+		if name == "shell" && (desktop == nil || !desktop.runtime) {
+			dead = d.leaveDeadSubshell(dead, cleanExit(cmd.ProcessState), time.Since(start))
 		}
 		if name == "shell" && desktop != nil && !desktop.runtime {
 			d.offerCrash(crashOffer{"ryoku", shellCrash(cmd.ProcessState, killedHolding, time.Since(start))})
@@ -1408,6 +1415,8 @@ func (d *daemon) dispatch(line string) string {
 	switch cmd {
 	case "voice":
 		return d.voice()
+	case "subshell":
+		return d.subshellCommand(args)
 	case "shells":
 		if len(args) > 0 && args[0] == "apply" {
 			return d.applySubshell(args[1:])

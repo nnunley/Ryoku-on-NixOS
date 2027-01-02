@@ -65,4 +65,44 @@ want tag "Test and publish the NixOS version" pass
 want branch "Test the NixOS install with little memory" pass
 want tag "Test the NixOS install with little memory" pass
 want branch "Desktop tests" block
+# One 503 from raw.githubusercontent.com stopped the gate twice on Dec 27, and
+# the publishes wait for the same checks: these downloads must try again.
+for name in go-unit-tests nixos-pin; do
+  raw=$(grep -E 'curl .*(raw\.githubusercontent\.com|"\$raw/)' "$root/.github/workflows/$name.yml") \
+    || { echo "FAIL: no download from raw.githubusercontent.com in $name.yml; correct this test" >&2; exit 1; }
+  ! grep -v -- '--retry 6 --retry-all-errors ' <<<"$raw" \
+    || { echo "FAIL: this download in $name.yml gives up at the first error" >&2; exit 1; }
+done
+
+# The NixOS port lost its unstable-dev and every run of the pin stopped at its
+# first step: a branch that cannot be read must not stop the other channel.
+pin="$root/.github/workflows/nixos-pin.yml"
+run=$(awk '/id: find/{f=1} f && /run: \|/{r=1; next} r && /^  [a-z]/{exit} r' "$pin" | sed 's/^          //; s|\./bin/ryoku-r2-config|:|')
+stub=$work/pin-stub; mkdir -p "$stub"
+printf '#!/bin/sh\n[ -e "$STUB/asked" ] || { : >"$STUB/asked"; exit 0; }\nprintf "%%040d\\trefs/heads/main\\n" 1\n' >"$stub/git"
+printf '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done; echo 2.1.2 >"$2"\n' >"$stub/curl"
+printf '#!/bin/sh\nexit 0\n' >"$stub/rclone"
+chmod +x "$stub"/git "$stub"/curl "$stub"/rclone
+status=0
+STUB=$stub PATH="$stub:$PATH" PORT=o/p R2_BUCKET=b GITHUB_EVENT_NAME=schedule RUNNER_TEMP=$stub GITHUB_OUTPUT=$stub/out \
+  bash -c "$run" >"$stub/log" 2>&1 || status=$?
+{ ((status == 1)) && grep -q '"channel":"stable"' "$stub/out"; } \
+  || { echo "FAIL: nixos-pin.yml: a missing branch of one channel stops the other (exit $status)" >&2; cat "$stub/log" >&2; exit 1; }
+grep -qF "if: \${{ !cancelled() && needs.check.outputs.versions != ''" "$pin" \
+  || { echo "FAIL: nixos-pin.yml skips the install after one unreadable branch" >&2; exit 1; }
+! grep -q ':unstable-dev' "$pin" || { echo "FAIL: nixos-pin.yml asks the port for a branch it no longer has" >&2; exit 1; }
+
+# Into a pipe, "2." cut off and then "2.1.0" is version 2.2.1.0, with exit 0.
+grep -q 'curl .* -o "$RUNNER_TEMP/version" "$raw/' "$root/.github/workflows/nixos-pin.yml" \
+  || { echo "FAIL: nixos-pin.yml joins a cut version and its retry" >&2; exit 1; }
+
+# A checkout whose download stops midway sat for an hour and its retry took a
+# minute, while the pull request gate gives up at 50 (Dec 28). Git ends such a
+# download itself when told how slow is too slow.
+for wf in $(grep -l 'uses: actions/checkout@' "$root"/.github/workflows/*.yml | xargs grep -lE '^  pull_request(_target)?:|^on:.*pull_request'); do
+  sed '/^jobs:/q' "$wf" | grep -A2 '^env:$' | paste -sd' ' \
+    | grep -qx 'env:   GIT_HTTP_LOW_SPEED_LIMIT: 1000   GIT_HTTP_LOW_SPEED_TIME: 60' \
+    || { echo "FAIL: ${wf##*/} lets a stalled checkout hang" >&2; exit 1; }
+done
+
 echo "PASS: every publish runs to the end, and no refresh cancels one waiting"

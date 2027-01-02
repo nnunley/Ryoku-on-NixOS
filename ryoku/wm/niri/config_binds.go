@@ -160,6 +160,7 @@ func shippedBinds() map[string]niriBind {
 		"workspace.hideWindow":              {reason: "Niri has no scratchpad."},
 		"workspace.scratchpad":              {reason: "Niri has no scratchpad."},
 		"workspace.overview":                {action: spawnArgs("ryoku-shell", "overview")},
+		"workspace.desktop":                 {reason: "Niri has no groups of workspaces to switch between."},
 		"workspace.overviewDesktops":        {reason: "Niri has no groups of workspaces to step through, so this would only open the overview."},
 
 		// Displays
@@ -602,17 +603,17 @@ func customAction(k Keybind) (action, reason string) {
 		if n, ok := workspaceIndex(k.Value); ok {
 			return fmt.Sprintf("focus-workspace %d", n), ""
 		}
-		return "", fmt.Sprintf("Niri needs a workspace number here, not %q.", k.Value)
+		return "", "Niri needs a workspace number here."
 	case "movetoworkspace":
 		if n, ok := workspaceIndex(k.Value); ok {
 			return fmt.Sprintf("move-window-to-workspace %d", n), ""
 		}
-		return "", fmt.Sprintf("Niri needs a workspace number here, not %q.", k.Value)
+		return "", "Niri needs a workspace number here."
 	case "movetoworkspacesilent":
 		if n, ok := workspaceIndex(k.Value); ok {
 			return fmt.Sprintf("move-window-to-workspace %d focus=false", n), ""
 		}
-		return "", fmt.Sprintf("Niri needs a workspace number here, not %q.", k.Value)
+		return "", "Niri needs a workspace number here."
 	}
 	return "", "Niri can't run this action from a shortcut."
 }

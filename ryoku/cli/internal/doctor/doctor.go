@@ -999,9 +999,12 @@ type snapperState struct {
 	confdContents          string
 	snapperInstalled       bool
 	snapPacInstalled       bool
-	limineInstalled        bool
-	limineSyncInstalled    bool
-	limineSyncEnabled      bool
+	// declined, or a converted box, which keeps its own snapshot stack.
+	snapPacLeftOut      bool
+	limineInstalled     bool // Ryoku manages a Limine boot here
+	limineSyncDeclined  bool
+	limineSyncInstalled bool
+	limineSyncEnabled   bool
 }
 
 // planSnapper picks the branch from observed state. pure, no IO. the
@@ -1047,19 +1050,19 @@ func planSnapper(s snapperState) (snapperOutcome, []string) {
 	if !s.snapperInstalled {
 		problems = append(problems, fmt.Sprintf(i18n.T("snapper is not installed; the root config exists but cannot be used (%s)"), doctorInstallAdvice("snapper")))
 	}
-	if manager == host.Pacman && !s.snapPacInstalled {
+	if manager == host.Pacman && !s.snapPacInstalled && !s.snapPacLeftOut {
 		problems = append(problems, i18n.T("snap-pac is not installed, so pacman transactions are not auto-snapshotted (sudo pacman -S snap-pac)"))
 	}
 	// only meaningful under Limine; a GRUB box (converted CachyOS and the
 	// like) is healthy without it and must not warn forever.
 	if s.limineInstalled {
-		if !s.limineSyncInstalled {
+		if !s.limineSyncInstalled && !s.limineSyncDeclined {
 			advice := "ryoku-pkg-aur-add limine-snapper-sync"
 			if manager == host.XBPS {
 				advice = doctorInstallAdvice("limine-snapper-sync")
 			}
 			problems = append(problems, fmt.Sprintf(i18n.T("limine-snapper-sync is not installed, so snapshots are not in the Limine boot menu (%s)"), advice))
-		} else if !s.limineSyncEnabled {
+		} else if s.limineSyncInstalled && !s.limineSyncEnabled {
 			problems = append(problems, fmt.Sprintf(i18n.T("limine-snapper-sync.service is disabled, so new snapshots never reach the Limine boot menu (%s)"), systemServiceEnableAdvice("limine-snapper-sync.service", true)))
 		}
 	}
@@ -1081,7 +1084,9 @@ func gatherSnapperState() snapperState {
 		optedOut:            sys.Exists("/etc/ryoku/snapshots-disabled"),
 		snapperInstalled:    doctorPackageInstalled("snapper"),
 		snapPacInstalled:    manager == host.Pacman && doctorPackageInstalled("snap-pac"),
-		limineInstalled:     doctorPackageInstalled("limine"),
+		snapPacLeftOut:      updater.Converted() || updater.Declined("snap-pac"),
+		limineInstalled:     limineManagedBoot(),
+		limineSyncDeclined:  updater.Declined("limine-snapper-sync"),
 		limineSyncInstalled: doctorPackageInstalled("limine-snapper-sync"),
 		limineSyncEnabled:   systemServiceEnabled("limine-snapper-sync.service"),
 	}
@@ -1428,18 +1433,25 @@ func reconcilePacmanLock(checkOnly bool) recResult {
 	if result, applicable := pacmanHost(i18n.T("the pacman database lock check")); !applicable {
 		return result
 	}
-	const lock = "/var/lib/pacman/db.lck"
+	lock := sys.PacmanLock
 	if !sys.Exists(lock) {
 		return okRes(i18n.T("no stale pacman lock"))
 	}
-	if processRunning("pacman") {
+	// a check only looks, without the password; the repair looks as root
+	holder, unsure, err := sys.PacmanUnlock(!checkOnly)
+	switch {
+	case err != nil:
+		return failRes(i18n.T("could not remove stale lock: %v"), err)
+	case unsure && checkOnly:
+		return wouldRes(i18n.T("pacman lock present; the repair removes it only if no program is using it"))
+	case unsure:
+		return warnRes(i18n.T("Leaving the pacman lock: cannot tell whether %s is using it"), holder)
+	case holder == "pacman":
 		return okRes(i18n.T("pacman is running; lock is in use"))
-	}
-	if checkOnly {
-		return wouldRes(i18n.T("stale pacman lock present (no pacman running)")).withFix("sudo rm %s", lock)
-	}
-	if err := sys.Run("sudo", "rm", "-f", lock); err != nil {
-		return failRes(i18n.T("could not remove stale lock: %v"), err).withFix("sudo rm %s", lock)
+	case holder != "":
+		return warnRes(i18n.T("Leaving the pacman lock: %s is using it"), holder)
+	case checkOnly:
+		return wouldRes(i18n.T("stale pacman lock present (no pacman running)"))
 	}
 	return fixedRes(i18n.T("removed stale pacman lock"))
 }
@@ -1901,7 +1913,7 @@ func reconcileRyokuSyncDB(checkOnly bool) recResult {
 	if !sys.PkgInstalled("ryoku-keyring") || sys.RyokuServer() == "" {
 		return okRes(i18n.T("[ryoku] repo or keyring absent; nothing to verify"))
 	}
-	if !sys.Exists("/var/lib/pacman/sync/ryoku.db") {
+	if !sys.Exists(filepath.Join(sys.PacmanSyncDir, "ryoku.db")) {
 		return okRes(i18n.T("no cached [ryoku] sync db to check"))
 	}
 	out, err := sys.RunOut("sh", "-c", "LC_ALL=C pacman -Sl ryoku 2>&1")

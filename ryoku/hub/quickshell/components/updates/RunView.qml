@@ -58,7 +58,8 @@ Column {
         return true;
     }
 
-    // the control holding the keys hid as the run moved on, so they go on to what the run asks next
+    // the control holding the keys hid as the run moved on, so they go on to what the run asks
+    // next; a question takes them on its last answer, the one that changes nothing
     function pickUp() {
         var f = view.Window.activeFocusItem;
         if (!f)
@@ -74,7 +75,7 @@ Column {
             held = held || f === it;
         if (!held && !(inside && !f.visible) && f !== view.parked)
             return;
-        var next = view.run.phase === "prompt" ? options.itemAt(0)
+        var next = view.run.phase === "prompt" ? options.itemAt(options.count - 1)
             : view.run.phase === "auth" ? password
             : view.run.stalled && !view.run.keepWaiting ? keepButton
             : view.run.settled ? doneButton
@@ -207,6 +208,24 @@ Column {
             inkRole: "fg2"
             wrapMode: Text.Wrap
             elide: Text.ElideNone
+        }
+        Column {
+            width: parent.width
+            visible: view.run.promptItems.length > 0
+            spacing: LithicTokens.space.s1
+            Repeater {
+                model: view.run.promptItems
+                delegate: Label {
+                    required property var modelData
+                    width: parent.width
+                    text: String(modelData)
+                    textFormat: Text.PlainText
+                    typeRole: "detail"
+                    inkRole: "fg2"
+                    wrapMode: Text.Wrap
+                    elide: Text.ElideNone
+                }
+            }
         }
         Flow {
             width: parent.width
@@ -383,6 +402,17 @@ Column {
         }
     }
 
+    // the update landed and the person has one more thing to do
+    Label {
+        width: view.width
+        visible: view.run.phase === "done" && view.run.notice !== ""
+        text: view.run.notice
+        typeRole: "row"
+        ink: Lithic.amber
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+    }
+
     // the update landed, and its own health check still found something
     Column {
         width: view.width
@@ -408,6 +438,12 @@ Column {
                 elide: Text.ElideRight
                 maximumLineCount: 2
             }
+        }
+        Label {
+            width: parent.width
+            visible: view.run.issues.length > 4
+            text: I18n.tr("And %1 more, not shown here.").arg(view.run.issues.length - 4)
+            typeRole: "detail"
         }
     }
 
